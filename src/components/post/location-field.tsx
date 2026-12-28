@@ -19,6 +19,9 @@ interface LocationFieldProps {
   error?: string | false;
 }
 
+/** Used when the area has no name. Never fall back to the typed address: labels are public. */
+const UNNAMED_AREA = 'Nearby';
+
 /**
  * Pickup area for a listing. Uses the device geocoder (no API key in the app),
  * and only an approximate area is ever saved. The original used the Google
@@ -31,12 +34,12 @@ export function LocationField({ value, onChange, error }: LocationFieldProps) {
   const [busy, setBusy] = useState<'gps' | 'search' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
-  const resolve = async (coordinate: Coordinates | null, fallbackLabel: string) => {
+  const resolve = async (coordinate: Coordinates | null) => {
     if (!coordinate) {
       setMessage('We couldn’t find that place. Try a street and city.');
       return;
     }
-    const label = (await describeArea(coordinate)) || fallbackLabel;
+    const label = (await describeArea(coordinate)) || UNNAMED_AREA;
     onChange({ label, coordinate });
     setMessage(null);
     setQuery('');
@@ -46,14 +49,14 @@ export function LocationField({ value, onChange, error }: LocationFieldProps) {
     setBusy('gps');
     const coords = await refresh();
     if (!coords) setMessage('Location is off. Type an address instead.');
-    else await resolve(coords, 'Near you');
+    else await resolve(coords);
     setBusy(null);
   };
 
   const search = async () => {
     if (!query.trim()) return;
     setBusy('search');
-    await resolve(await lookupAddress(query.trim()), query.trim());
+    await resolve(await lookupAddress(query.trim()));
     setBusy(null);
   };
 

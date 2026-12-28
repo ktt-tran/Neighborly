@@ -53,12 +53,15 @@ export function useLocation() {
   return { coords, status, refresh };
 }
 
-/** Turns coordinates into a public-friendly label like "Adams Morgan, Washington". */
+/**
+ * Turns coordinates into a public-friendly label like "Adams Morgan, Washington".
+ * Never includes the street: this label is shown to everyone who sees the listing.
+ */
 export async function describeArea(coords: Coordinates): Promise<string> {
   try {
     const [place] = await Location.reverseGeocodeAsync(coords);
     if (!place) return '';
-    const area = place.district || place.subregion || place.street || '';
+    const area = place.district || place.subregion || '';
     const city = place.city || place.region || '';
     return [area, city].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
   } catch {
