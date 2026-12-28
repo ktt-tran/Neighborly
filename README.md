@@ -1,51 +1,64 @@
-# Welcome to your Expo app 👋
+# Neighborly
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+A community marketplace for renting and sharing tools and equipment within local neighborhoods. Built with React Native, Expo SDK 58, Expo Router, TypeScript and Firebase.
 
-## Get started
+## Features
+- **Accounts:** email sign-up and sign-in, password reset, persistent sessions.
+- **Personalized feed:** listings ranked by distance from you, with categories you follow ranked higher. Includes search and category filters.
+- **Map:** price-tag pins, search, and a preview card for the selected listing. Web shows a list instead.
+- **Lend a tool:** photo, details, category, daily price, approximate pickup area and the dates it's available.
+- **Rental requests:** pick dates and see the total. Owners accept or decline, and renters can cancel.
+- **Real-time chat** between renter and owner, one thread per listing.
+- **Profiles:** photo, bio, neighborhood, interests, your listings (pause, resume or delete), and sign out.
 
-1. Install dependencies
-
-   ```bash
-   npm install
-   ```
-
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
-
+## Getting started
 ```bash
-npm run reset-project
+npm install
+cp .env.example .env.local     # fill in your Firebase web config
+npx expo start
 ```
+The map and native date pickers need a development build (`npx expo run:ios` / `npx expo run:android`, or `eas build --profile development`).
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+### Firebase setup
+1. Create a Firebase project. Turn on **Authentication → Email/Password**, **Firestore** and **Storage**.
+2. Register a web app and copy its config into `.env.local`.
+3. Deploy the rules and indexes:
+   ```bash
+   npm i -g firebase-tools
+   firebase login && firebase use <your-project-id>
+   firebase deploy --only firestore,storage
+   ```
+4. Optional: add documents shaped `{ type: "Power washers" }` to the `Category` collection to add categories beyond the built-in ones.
 
-## Learn more
+For Android maps, set `GOOGLE_MAPS_ANDROID_API_KEY` in `.env.local` and restrict that key to your package name.
 
-To learn more about developing your project with Expo, look at the following resources:
+## Project structure
+```
+src/
+  app/                    Routes only (Expo Router). Each file is a screen.
+    (auth)/               welcome, sign-in, sign-up
+    (tabs)/               index (feed), explore (map), post, messages, profile
+    listing/[id].tsx      listing details + request dates
+    chat/[id].tsx         conversation
+    profile/edit.tsx      edit profile
+    requests.tsx          rental requests (received and sent)
+  components/
+    ui/                   design-system pieces: Button, TextField, PriceTag, Chip, Avatar…
+    feed/ explore/ listing/ post/ messages/ profile/ auth/   pieces used by each screen
+  hooks/                  useFeed, useLocation, useListing, useConversations, useCategories
+  services/               all Firebase access: auth, users, listings, rentals, messages, storage
+    firebase/             app initialization and converters
+  providers/              AuthProvider (current user and profile)
+  constants/              theme tokens and categories
+  types/                  data models
+  utils/                  formatting, geo, validation, photo picker
+firestore.rules  storage.rules  firestore.indexes.json  firebase.json
+```
+Screens never call Firebase directly. They go through `src/services`, which turns Firestore documents into the typed models in `src/types/models.ts`.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Scripts
+- `npm run typecheck`: TypeScript
+- `npm run lint`: ESLint (Expo config)
 
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
-# Career-Launch-Project
+## Security
+See [SECURITY_REVIEW.md](SECURITY_REVIEW.md) for the findings and fixes. The short version: deploy the rules, rotate the old Google Maps key, and never put secrets in `EXPO_PUBLIC_` variables.
