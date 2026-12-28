@@ -30,13 +30,16 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# local env files (never commit real keys)
+.env
 .env*.local
+firebaseConfig.js
+*-firebase-adminsdk-*.json
+serviceAccount*.json
 
 # typescript
 *.tsbuildinfo
 
-app-example
 
 # generated native folders
 /ios
