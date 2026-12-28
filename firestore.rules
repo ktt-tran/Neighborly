@@ -1,0 +1,222 @@
+rules_version = '2';
+
+// Neighborly Firestore security rules.
+// Deploy with: firebase deploy --only firestore
+//
+// Principles:
+//  - Everything requires a signed-in user.
+//  - Users can only write documents they own; ownership fields are immutable.
+//  - Field types and lengths are validated here, because client checks can be bypassed.
+//  - Chats are readable only by their two participants.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isUser(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function onlyChanges(fields) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(fields);
+    }
+
+    function validString(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    function optionalPhoto(value) {
+      return value == null || (value is string && value.size() <= 2048);
+    }
+
+    // ---------- users ----------
+    // Public profile cards. Only the owner can create or edit their own.
+    match /users/{uid} {
+      allow read: if signedIn();
+
+      function validProfile() {
+        return incoming().keys().hasOnly(
+                 ['displayName', 'bio', 'neighborhood', 'photoURL', 'interests', 'createdAt'])
+          && validString(incoming().displayName, 1, 50)
+          && validString(incoming().bio, 0, 280)
+          && validString(incoming().neighborhood, 0, 60)
+          && optionalPhoto(incoming().photoURL)
+          && incoming().interests is list && incoming().interests.size() <= 10;
+      }
+
+      allow create: if isUser(uid) && validProfile()
+        && incoming().createdAt == request.time;
+      allow update: if isUser(uid) && validProfile()
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    // ---------- listings ----------
+    match /listings/{listingId} {
+      // Signed-in neighbors can browse; paused listings are visible only to the owner.
+      allow read: if signedIn() && (resource.data.available == true
+                                    || resource.data.ownerId == request.auth.uid);
+
+      function validListing() {
+        let d = incoming();
+        return d.keys().hasOnly(['ownerId', 'ownerName', 'ownerPhotoURL', 'title', 'description',
+                                 'category', 'pricePerDay', 'imageUrl', 'imagePath',
+                                 'locationLabel', 'coordinate', 'availableFrom',
+                                 'availableUntil', 'available', 'createdAt'])
+          && validString(d.title, 3, 60)
+          && validString(d.description, 10, 1000)
+          && validString(d.category, 1, 40)
+          && (d.pricePerDay is int || d.pricePerDay is float)
+          && d.pricePerDay >= 1 && d.pricePerDay <= 500
+          && validString(d.imageUrl, 1, 2048)
+          // Images must live in the owner's own storage folder.
+          && d.imagePath == 'listings/' + request.auth.uid + '/' + listingId + '.jpg'
+          && validString(d.locationLabel, 0, 80)
+          && d.coordinate.keys().hasOnly(['latitude', 'longitude'])
+          && d.coordinate.latitude is number && d.coordinate.longitude is number
+          && d.coordinate.latitude >= -90 && d.coordinate.latitude <= 90
+          && d.coordinate.longitude >= -180 && d.coordinate.longitude <= 180
+          && d.availableFrom is timestamp && d.availableUntil is timestamp
+          && d.availableUntil >= d.availableFrom
+          && d.available is bool
+          && optionalPhoto(d.ownerPhotoURL);
+      }
+
+      allow create: if signedIn()
+        && incoming().ownerId == request.auth.uid
+        // The public owner name must match the creator's profile (no impersonation).
+        && incoming().ownerName
+             == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName
+        && incoming().createdAt == request.time
+        && validListing();
+
+      // Owners may edit content or pause/resume, but never reassign ownership.
+      allow update: if isUser(existing().ownerId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerName == existing().ownerName
+        && incoming().createdAt == existing().createdAt
+        && validListing();
+
+      allow delete: if isUser(existing().ownerId);
+    }
+
+    // ---------- categories ----------
+    // Optional extra categories, managed from the Firebase console only.
+    match /Category/{id} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ---------- rental requests ----------
+    match /rentalRequests/{requestId} {
+      // The listing must exist, be available, belong to ownerId, not be the renter's own,
+      // and the total must equal days × the listing's real price (no tampering).
+      function checkListing(d) {
+        let listing = get(/databases/$(database)/documents/listings/$(d.listingId)).data;
+        return listing.available == true
+          && listing.ownerId == d.ownerId
+          && listing.ownerId != request.auth.uid
+          && d.total == d.days * listing.pricePerDay;
+      }
+
+      allow read: if signedIn()
+        && (existing().renterId == request.auth.uid || existing().ownerId == request.auth.uid);
+
+      allow create: if signedIn()
+        && incoming().keys().hasOnly(['listingId', 'listingTitle', 'listingImageUrl', 'ownerId',
+                                      'renterId', 'renterName', 'startDate', 'endDate', 'days',
+                                      'total', 'status', 'createdAt'])
+        && incoming().renterId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().startDate is timestamp && incoming().endDate is timestamp
+        && incoming().endDate >= incoming().startDate
+        && incoming().days is int && incoming().days >= 1 && incoming().days <= 30
+        && validString(incoming().renterName, 1, 50)
+        && validString(incoming().listingTitle, 1, 60)
+        && validString(incoming().listingImageUrl, 0, 2048)
+        && checkListing(incoming());
+
+      // Owners accept/decline pending requests; renters can cancel pending ones.
+      allow update: if signedIn()
+        && onlyChanges(['status', 'updatedAt'])
+        && existing().status == 'pending'
+        && incoming().updatedAt == request.time
+        && (
+          (existing().ownerId == request.auth.uid
+             && incoming().status in ['accepted', 'declined'])
+          || (existing().renterId == request.auth.uid
+             && incoming().status == 'cancelled')
+        );
+
+      allow delete: if false;
+    }
+
+    // ---------- conversations ----------
+    match /conversations/{conversationId} {
+      function isParticipant(data) {
+        return signedIn() && request.auth.uid in data.participants;
+      }
+
+      // A missing doc is readable so the app can check whether a thread exists yet.
+      allow read: if signedIn()
+        && (resource == null || request.auth.uid in resource.data.participants);
+
+      // Id format is {listingId}_{uidA}_{uidB} with sorted uids, so a pair of
+      // neighbors has exactly one thread per listing.
+      allow create: if isParticipant(incoming())
+        && incoming().participants is list
+        && incoming().participants.size() == 2
+        && incoming().participants[0] < incoming().participants[1]
+        && conversationId == incoming().listingId + '_'
+             + incoming().participants[0] + '_' + incoming().participants[1]
+        && validString(incoming().listingTitle, 1, 60)
+        && incoming().lastMessage == ''
+        && incoming().updatedAt == request.time;
+
+      // Participants may only touch the "last message" preview fields.
+      allow update: if isParticipant(existing())
+        && onlyChanges(['lastMessage', 'lastSenderId', 'updatedAt'])
+        && incoming().lastSenderId == request.auth.uid
+        && validString(incoming().lastMessage, 1, 140)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function conversation() {
+          return get(/databases/$(database)/documents/conversations/$(conversationId)).data;
+        }
+
+        allow read: if signedIn() && request.auth.uid in conversation().participants;
+
+        allow create: if signedIn()
+          && request.auth.uid in conversation().participants
+          && incoming().keys().hasOnly(['senderId', 'text', 'createdAt'])
+          && incoming().senderId == request.auth.uid
+          && validString(incoming().text, 1, 2000)
+          && incoming().createdAt == request.time;
+
+        // Messages are permanent so neither side can rewrite the history of a deal.
+        allow update, delete: if false;
+      }
+    }
+
+    // Deny everything else by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

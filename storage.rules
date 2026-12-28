@@ -1,0 +1,42 @@
+rules_version = '2';
+
+// Neighborly Cloud Storage security rules.
+// Deploy with: firebase deploy --only storage
+//
+// Users can only write images into their own folder, only images, and only
+// up to 5 MB. Listing photos and avatars are readable by signed-in users.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isImageUnder5MB() {
+      return request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    // listings/{uid}/{listingId}.jpg
+    match /listings/{uid}/{fileName} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && fileName.matches('[A-Za-z0-9]+[.]jpg')
+        && isImageUnder5MB();
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // users/{uid}/avatar.jpg
+    match /users/{uid}/avatar.jpg {
+      allow read: if signedIn();
+      allow write: if signedIn() && request.auth.uid == uid && isImageUnder5MB();
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // The original app uploaded to communityPost/ with no owner. Block it.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
